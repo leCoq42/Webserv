@@ -13,3 +13,4 @@ logDir/
 *.cgi
 
 compile_commands.json
+obj/
