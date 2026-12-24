@@ -46,19 +46,19 @@ public:
 	ClientConnection(std::shared_ptr<ServerConnection> serverConnection, std::shared_ptr<Log> log);
 	~ClientConnection();
 
-	void	setupClientConnection(std::list<ServerStruct> *serverStruct);
+	void	setupClientConnection(const TargetResolver &resolver);
 	void	handlePollInEvent(int clientFD);
 	void	acceptClients(int serverFD);
 	void	initServerSockets();
 	void	removeClientSocket(int clientFD);
 	bool	isServerSocket(int fd);
-	void	handlePollOutEvent(int clientFD, std::list<ServerStruct> *serverStruct);
+	void	handlePollOutEvent(int clientFD, const TargetResolver &resolver);
 	void	handlePollErrorEvent(int clientFD);
 	void	initClientInfo(int clientFD, sockaddr_in clientAddr, ServerInfo server);
 	void	receiveData(int clientFD);
 	bool	initializeRequest(int clientFD);
-	bool	clientHasTimedOut(int clientFD, std::list<ServerStruct> *serverStruct);
-	bool	contentTooLarge(int clientFD, std::list<ServerStruct> *serverStruct);
+	bool	clientHasTimedOut(int clientFD, const TargetResolver &resolver);
+	bool	contentTooLarge(int clientFD, const TargetResolver &resolver);
 	void	sendData(int clientFD);
 	ServerInfo	findServerInfo(int serverFD);
 };

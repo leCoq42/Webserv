@@ -50,15 +50,6 @@ std::string list_dir(std::filesystem::path &path, const std::string &uri, const 
 	return (return_html);
 }
 
-std::string	redirect(std::string redirect_string)
-{
-	std::string	response_str;
-
-	response_str = "HTTP/1.1 301 Moved Permanently\nLocation: ";
-	response_str += redirect_string;
-	return response_str;
-}
-
 std::string	standard_error(int error_code, std::string error_description)
 {
 	std::string	response_str;

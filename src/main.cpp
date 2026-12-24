@@ -3,6 +3,7 @@
 #include "Parser.hpp"
 #include "ServerConnection.hpp"
 #include "ServerStruct.hpp"
+#include "TargetResolver.hpp"
 #include "fileHandler.hpp"
 #include "signals.hpp"
 #include <iostream>
@@ -102,6 +103,16 @@ int main(int argc, char **argv) {
 		return (1);
 
 	}
+	std::unique_ptr<TargetResolver> resolver;
+	try {
+		resolver = std::make_unique<TargetResolver>(server_structs);
+	}
+	catch (const std::exception &e) {
+		std::cerr << e.what() << std::endl;
+		delete[] buffer;
+		error_exit(3);
+		return (1);
+	}
 	for (auto &server : server_structs) {
 		if (ptr_ServerConnection->setUpPorts(server) == failed) {
 			error_exit(6);
@@ -110,7 +121,7 @@ int main(int argc, char **argv) {
 			return (1);
 		}
 	}
-	clientConnection.setupClientConnection(&server_structs);
+	clientConnection.setupClientConnection(*resolver);
 	delete[] buffer;
 
 	std::cout << "\033[33mWebserv closed.\033[0m" << std::endl;

@@ -36,6 +36,12 @@ CGI_OBJS	:= $(addprefix $(BUILD_DIR)/, $(CGI_SRC:$(CGI_DIR)/%.cpp=%.o))
 # CGI targets
 CGI_TARGETS := $(patsubst $(CGI_DIR)/%.cpp,$(CGI_BIN_DIR)/%.cgi,$(CGI_SRC))
 
+# Tests: everything except main.o, linked with the doctest runner
+TEST_DIR    := tests
+TEST_SRC    := $(wildcard $(TEST_DIR)/*.cpp)
+TEST_OBJS   := $(addprefix $(BUILD_DIR)/, $(TEST_SRC:%.cpp=%.o))
+TEST_NAME   := $(BUILD_DIR)/run_tests
+
 # Colors
 RED			:= \033[31m
 BLUE		:= \033[34m
@@ -58,6 +64,16 @@ refast: fclean fast
 
 cgi:
 	$(MAKE) $(CGI_TARGETS)
+
+test: $(TEST_NAME)
+	./$(TEST_NAME)
+
+$(TEST_NAME): $(OBJS) $(TEST_OBJS)
+	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@
+
+$(BUILD_DIR)/$(TEST_DIR)/%.o: $(TEST_DIR)/%.cpp
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCLUDES) -isystem $(TEST_DIR)/vendor -c $< -o $@
 
 $(NAME): $(OBJS) $(MAIN_OBJ)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $(NAME)
@@ -86,4 +102,4 @@ fclean: clean
 
 re: fclean all
 
-.PHONY: all clean fclean re debug cgi
+.PHONY: all clean fclean re debug cgi test

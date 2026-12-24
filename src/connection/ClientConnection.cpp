@@ -22,16 +22,16 @@ void ClientConnection::handlePollErrorEvent(int clientFD) {
 	removeClientSocket(clientFD);
 }
 
-void ClientConnection::handlePollOutEvent(int clientFD, std::list<ServerStruct> *serverStruct)
+void ClientConnection::handlePollOutEvent(int clientFD, const TargetResolver &resolver)
 {
 	if (_connectionInfo.find(clientFD) == _connectionInfo.end() || _connectionInfo[clientFD].pfd.fd < 1)
 		return;
-	if (contentTooLarge(clientFD, serverStruct))
+	if (contentTooLarge(clientFD, resolver))
 		return;
 
 	auto& client = _connectionInfo[clientFD];
 	if (!client.response) {
-		client.response = std::make_shared<Response>(client.request, serverStruct, client.port, _log);
+		client.response = std::make_shared<Response>(client.request, resolver, client.port, _log);
 		client.responseStr = client.response->get_response();
 		client.bytesToSend = client.response->get_response().length();
 	}
@@ -44,7 +44,7 @@ void ClientConnection::handlePollOutEvent(int clientFD, std::list<ServerStruct> 
 	}
 }
 
-bool ClientConnection::clientHasTimedOut(int clientFD, std::list<ServerStruct> *serverStruct)
+bool ClientConnection::clientHasTimedOut(int clientFD, const TargetResolver &resolver)
 {
 	if (clientFD < 1 || _connectionInfo[clientFD].pfd.fd < 1)
 		return false;
@@ -54,7 +54,7 @@ bool ClientConnection::clientHasTimedOut(int clientFD, std::list<ServerStruct> *
 
 	if (client.lastPacketTime && (currentTime - client.lastPacketTime > client.timeOut)) {
 		_log->logClientConnection("Client timed out", client.clientIP, clientFD);
-		client.response = std::make_shared<Response>(504, "Gateway Timeout", serverStruct, client.port, _log);
+		client.response = std::make_shared<Response>(504, "Gateway Timeout", resolver, client.port, _log);
 		client.responseStr = client.response->get_response();
 		client.bytesToSend = client.response->get_response().length();
 		client.totalBytesSent = 0;
@@ -64,7 +64,7 @@ bool ClientConnection::clientHasTimedOut(int clientFD, std::list<ServerStruct> *
 	return false;
 }
 
-bool ClientConnection::contentTooLarge(int clientFD, std::list<ServerStruct> *serverStruct)
+bool ClientConnection::contentTooLarge(int clientFD, const TargetResolver &resolver)
 {
 	auto& client = _connectionInfo[clientFD];
 
@@ -73,7 +73,7 @@ bool ClientConnection::contentTooLarge(int clientFD, std::list<ServerStruct> *se
 
 	if (client.request->get_body().size() > client.maxBodySize) {
 		_log->logClientConnection("Request: Content Too large", client.clientIP, clientFD);
-		client.response = std::make_shared<Response>(413, "Content Too Large", serverStruct, client.port, _log);
+		client.response = std::make_shared<Response>(413, "Content Too Large", resolver, client.port, _log);
 		client.responseStr = client.response->get_response();
 		client.bytesToSend = client.response->get_response().length();
 		client.totalBytesSent = 0;
@@ -268,7 +268,7 @@ void ClientConnection::initServerSockets() {
 	}
 }
 
-void ClientConnection::setupClientConnection(std::list<ServerStruct> *serverStruct)
+void ClientConnection::setupClientConnection(const TargetResolver &resolver)
 {
 	initServerSockets();
 
@@ -310,12 +310,12 @@ void ClientConnection::setupClientConnection(std::list<ServerStruct> *serverStru
 				// 	handlePollErrorEvent(pfd.fd);
 				else if (pfd.revents & POLLOUT && (it_with != 3 || 
 					(_connectionInfo[pfd.fd].response->get_cgi()->get_pollfdRead().revents || _connectionInfo[pfd.fd].response->get_cgi()->get_pollfdWrite().revents || _connectionInfo[pfd.fd].response->get_cgi()->isComplete())))
-					handlePollOutEvent(pfd.fd, serverStruct);
+					handlePollOutEvent(pfd.fd, resolver);
 				pfd_it += it_with;
 			}
 		}
 		for (const auto& pfd : pollfds)
-			clientHasTimedOut(pfd.fd, serverStruct);
+			clientHasTimedOut(pfd.fd, resolver);
 		if (globalSignalReceived == 1) {
 			_log->logAdd("Interrupt signal received.");
 			break;

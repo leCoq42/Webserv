@@ -26,5 +26,9 @@ write, waitpid, kill, signal, access, stat, open,
 opendir, readdir and closedir.</pre>
 External libraries:  <pre>Any external library and Boost libraries are forbidden.</pre>
 
+## Testing
+
+`make test` builds and runs the unit tests in `tests/`. They use [doctest](https://github.com/doctest/doctest), vendored in `tests/vendor/` and linked only into the test binary, never into `webserv`.
+
 
 This project was accomplished by [Martin](https://github.com/leCoq42),  [J. van der Laan](https://github.com/JzCo42)  &  [C. ter Maat](https://github.com/Chavert-ter-Maat)

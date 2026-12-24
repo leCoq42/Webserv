@@ -13,31 +13,25 @@
 #include <unordered_map>
 #include <vector>
 
-Response::Response(std::shared_ptr<Request> request, std::list<ServerStruct> *config, int port, std::shared_ptr<Log> log):
+Response::Response(std::shared_ptr<Request> request, const TargetResolver &resolver, int port, std::shared_ptr<Log> log):
 	_log(log), _request(request), _contentType(""), _body(""), _contentLength(0), _responseString(""),
-	_fileAccess(config), _finalPath(""), _cgi(nullptr), _complete(false), _port(port)
+	_resolver(&resolver), _resolution(), _finalPath(""), _cgi(nullptr), _complete(false), _port(port)
 {
-	int return_code = 0;
-
 	try {
-		_finalPath = _request->get_requestPath();
-
-		if (!_finalPath.empty() && _finalPath.string()[0] == '/')
-			_finalPath = _finalPath.string().substr(1);
-
 		if (!_request->isValid()) {
-			// only select the server, for its error pages: e.g. ".." must not reach path resolution
-			_fileAccess.swap_to_right_server_config(_finalPath, port, _request->get_host());
+			// e.g. ".." must not reach Target resolution
 			_body = get_error_body(static_cast<int>(statusCode::BAD_REQUEST), "Bad Request.");
 			buildResponse(static_cast<int>(statusCode::BAD_REQUEST), "Bad Request", false);
 		}
 		else {
-			_finalPath = _fileAccess.isFilePermissioned( _finalPath, return_code, port, _request->get_requestMethod(), _request->get_host());
-			if (return_code == 301)
-				buildResponse(static_cast<int>(return_code), redirect(_fileAccess.get_return()), false);
-			else if (return_code) {
-				_body = get_error_body(return_code, "Not Found.");
-				buildResponse(static_cast<int>(return_code), "Not Found", false);
+			_resolution = _resolver->resolve(port, _request->get_host(), _request->get_requestMethod(), _request->get_requestPath().string());
+			_finalPath = _resolution.path;
+			if (_resolution.kind == Resolution::Kind::Redirect)
+				buildResponse(_resolution.status, statusCodeMap.at(static_cast<statusCode>(_resolution.status)), false);
+			else if (_resolution.kind == Resolution::Kind::Refused) {
+				const std::string &reason = statusCodeMap.at(static_cast<statusCode>(_resolution.status));
+				_body = get_error_body(_resolution.status, reason + ".");
+				buildResponse(_resolution.status, reason, false);
 			}
 			else
 				handleRequest();
@@ -53,11 +47,10 @@ Response::Response(std::shared_ptr<Request> request, std::list<ServerStruct> *co
 	#endif
 }
 
-Response::Response(int error_code, std::string error_description, std::list<ServerStruct> *config, int port, std::shared_ptr<Log> log) :
+Response::Response(int error_code, std::string error_description, const TargetResolver &resolver, int port, std::shared_ptr<Log> log) :
 	_log(log), _request(nullptr), _contentType("text/html"), _body(""), _contentLength(0), _responseString(""),
-	_fileAccess(config), _finalPath(""), _cgi(nullptr), _complete(false), _port(port)
+	_resolver(&resolver), _resolution(), _finalPath(""), _cgi(nullptr), _complete(false), _port(port)
 {
-	_finalPath = _fileAccess.isFilePermissioned( _finalPath, error_code, _port, "GET", "");
 	_body = get_error_body(error_code, error_description);
 	buildResponse(error_code, error_description, false);
 	#ifdef DEBUG
@@ -70,8 +63,8 @@ Response::~Response() {}
 
 Response::Response(const Response &src):
 	_log(src._log), _request(src._request), _contentType(src._contentType), _body(src._body), _contentLength(src._contentLength),
-	_responseString(src._responseString), _fileAccess(src._fileAccess),
-	_finalPath(src._finalPath), _cgi(src._cgi), _complete(src._complete)
+	_responseString(src._responseString), _resolver(src._resolver), _resolution(src._resolution),
+	_finalPath(src._finalPath), _cgi(src._cgi), _complete(src._complete), _port(src._port)
 {}
 
 Response	&Response::operator=(const Response &rhs)
@@ -89,34 +82,33 @@ void	Response::swap(Response &lhs)
 	std::swap(_body, lhs._body);
 	std::swap(_contentLength, lhs._contentLength);
 	std::swap(_responseString, lhs._responseString);
-	std::swap(_fileAccess, lhs._fileAccess);
+	std::swap(_resolver, lhs._resolver);
+	std::swap(_resolution, lhs._resolution);
 	std::swap(_finalPath, lhs._finalPath);
 	std::swap(_cgi, lhs._cgi);
 	std::swap(_complete, lhs._complete);
+	std::swap(_port, lhs._port);
 }
 
 std::string	Response::get_error_body(int error_code, std::string error_description)
 {
-	std::string				error_body;
-	std::filesystem::path	error_page;
+	std::optional<std::filesystem::path> error_page;
 
-	error_page = _fileAccess.getErrorPage(error_code);
-	if (!error_page.empty())
-		error_body = readFileToBody(error_page);
-	else
-		error_body = standard_error(error_code, error_description);
-	return (error_body);
+	error_page = _resolver->errorPage(_port, _request ? _request->get_host() : "", error_code);
+	if (error_page)
+		return (readFileToBody(*error_page));
+	return (standard_error(error_code, error_description));
 }
 
 void	Response::handleRequest()
 {
 	std::string request_method = _request->get_requestMethod();
 	try {
-		if (request_method == "GET" && _fileAccess.allowedMethod("GET"))
+		if (request_method == "GET")
 			handleGetRequest();
-		else if (request_method == "POST" && _fileAccess.allowedMethod("POST"))
+		else if (request_method == "POST")
 			handlePostRequest();
-		else if (request_method == "DELETE" && _fileAccess.allowedMethod("DELETE"))
+		else if (request_method == "DELETE")
 			handleDeleteRequest();
 		else
 		{
@@ -134,12 +126,12 @@ void	Response::handleRequest()
 
 bool	Response::handleGetRequest()
 {
-	std::stringstream buffer;
-
 	int status_code;
 
 	status_code = 0;
-	if (!_finalPath.empty() && _finalPath.has_extension())
+	if (_resolution.kind == Resolution::Kind::Directory)
+		_body = list_dir(_finalPath, _request->get_requestPath(), _request->get_referer(), status_code);
+	else
 	{
 		std::unordered_map<std::string, std::string>::const_iterator it =
 			contentTypes.find(_finalPath.extension());
@@ -151,25 +143,9 @@ bool	Response::handleGetRequest()
 			return false;
 		}
 		_contentType = it->second;
-		if (interpreters.find(_finalPath.extension()) == interpreters.end())
+		if (_resolution.kind == Resolution::Kind::CgiScript)
 		{
-			_body = readFileToBody(_finalPath);
-			if (_body.empty())
-			{
-				_body = get_error_body(404, "File not found.");
-				buildResponse(static_cast<int>(statusCode::NOT_FOUND), "Not Found", false);
-				return true;
-			}
-		}
-		else if (!_fileAccess.isInCgiBin(_finalPath))
-		{
-			_body = get_error_body(static_cast<int>(statusCode::FORBIDDEN), "Forbidden.");
-			buildResponse(static_cast<int>(statusCode::FORBIDDEN), "Forbidden", false);
-			return false;
-		}
-		else
-		{
-			_cgi = std::make_shared<CGI>(_request, _finalPath, interpreters.at(_finalPath.extension()), _log);
+			_cgi = std::make_shared<CGI>(_request, _finalPath, _resolution.interpreter, _log);
 			if (_cgi->isComplete()) {
 				_body = _cgi->get_result();
 				_contentLength = _cgi->get_contentLength();
@@ -177,9 +153,14 @@ bool	Response::handleGetRequest()
 			}
 			return true;
 		}
+		_body = readFileToBody(_finalPath);
+		if (_body.empty())
+		{
+			_body = get_error_body(404, "File not found.");
+			buildResponse(static_cast<int>(statusCode::NOT_FOUND), "Not Found", false);
+			return true;
+		}
 	}
-	else
-		_body = list_dir(_finalPath, _request->get_requestPath(), _request->get_referer(), status_code);
 	if (!status_code)
 		buildResponse(static_cast<int>(statusCode::OK), "OK", false);
 	else
@@ -192,56 +173,37 @@ bool	Response::handleGetRequest()
 
 bool	Response::handlePostRequest()
 {
-	std::string requestBody = _request->get_body();
 	std::string requestContentType = _request->get_contentType();
-	bool isCGI = false;
 
-	if (_finalPath.has_extension()) {
-		if (interpreters.find(_finalPath.extension()) != interpreters.end()) {
-			if (!_fileAccess.isInCgiBin(_finalPath)) {
-				_body = get_error_body(static_cast<int>(statusCode::FORBIDDEN), "Forbidden.");
-				buildResponse(static_cast<int>(statusCode::FORBIDDEN), "Forbidden", false);
-				return false;
-			}
-			isCGI = true;
-			_cgi = std::make_shared<CGI>(_request, _finalPath, interpreters.at(_finalPath.extension()), _log);
-			if (_cgi->isComplete()) {
-				_body = _cgi->get_result();
-				_contentLength = _cgi->get_contentLength();
-				buildResponse(static_cast<int>(statusCode::OK), "OK", isCGI);
-			}
-			return true;
+	if (_resolution.kind == Resolution::Kind::CgiScript) {
+		_cgi = std::make_shared<CGI>(_request, _finalPath, _resolution.interpreter, _log);
+		if (_cgi->isComplete()) {
+			_body = _cgi->get_result();
+			_contentLength = _cgi->get_contentLength();
+			buildResponse(static_cast<int>(statusCode::OK), "OK", true);
 		}
-		else {
-			_body = get_error_body(static_cast<int>(statusCode::NO_CONTENT), "No Content.");
-			buildResponse(static_cast<int>(statusCode::NO_CONTENT), "No Content", "");
-			return true;
-		}
+		return true;
+	}
+	if (_resolution.kind == Resolution::Kind::File) {
+		_body = get_error_body(static_cast<int>(statusCode::NO_CONTENT), "No Content.");
+		buildResponse(static_cast<int>(statusCode::NO_CONTENT), "No Content", "");
+		return true;
 	}
 	if (requestContentType == "multipart/form-data") {
-		// an upload into cgi-bin would become a runnable script
-		if (!std::filesystem::is_directory(_finalPath) || _fileAccess.isInCgiBin(_finalPath)) {
-			_body = get_error_body(static_cast<int>(statusCode::FORBIDDEN), "Forbidden.");
-			buildResponse(static_cast<int>(statusCode::FORBIDDEN), "Forbidden", false);
-			return false;
-		}
 		handle_multipart();
 		return true;
 	}
-	buildResponse(static_cast<int>(statusCode::OK), "OK", isCGI);
+	buildResponse(static_cast<int>(statusCode::OK), "OK", false);
 	return true;
 }
 
 bool	Response::handleDeleteRequest()
 {
-	if (_fileAccess.is_deleteable(_finalPath))
+	if (std::remove(_finalPath.c_str()))
 	{
-		if (std::remove(_finalPath.c_str()))
-		{
-			_body = get_error_body(static_cast<int>(204), "Delete.");
-			buildResponse(static_cast<int>(204), "Delete.", "");
-			return true;
-		}
+		_body = get_error_body(static_cast<int>(204), "Delete.");
+		buildResponse(static_cast<int>(204), "Delete.", "");
+		return true;
 	}
 	_body = get_error_body(static_cast<int>(204), "Delete.");
 	buildResponse(static_cast<int>(204), "Delete.", "");
@@ -270,7 +232,6 @@ void	Response::handle_multipart()
 	statusCode	status = statusCode::OK;
 	std::string	requestBody = _request->get_body();
 	std::string	boundary = _request->get_boundary();
-	std::string	filename = "";
 	bool		append = false;
 	int			status_code = 0;
 
@@ -292,20 +253,13 @@ void	Response::handle_multipart()
 		if (contentType == std::string::npos)
 			continue;
 
-		filename = std::filesystem::path(extract_filename(headers)).filename().string();
-		if (filename.empty() || filename == "." || filename == "..") {
-			status = statusCode::BAD_REQUEST;
-			_body = get_error_body(static_cast<int>(status), "Bad Request.");
+		Resolution destination = _resolver->uploadDestination(_resolution, extract_filename(headers));
+		if (destination.kind == Resolution::Kind::Refused) {
+			status = static_cast<statusCode>(destination.status);
+			_body = get_error_body(destination.status, statusCodeMap.at(status) + ".");
 			break;
 		}
-		std::string dest = _finalPath.string() + "/" + filename;
-		// ofstream follows symlinks, so a link here could redirect the write into cgi-bin or out of the root
-		if (std::filesystem::is_symlink(dest)) {
-			status = statusCode::FORBIDDEN;
-			_body = get_error_body(static_cast<int>(status), "Forbidden.");
-			break;
-		}
-		status = write_file(dest, content, append);
+		status = write_file(destination.path.string(), content, append);
 		if (status != statusCode::OK)
 			break;
 		append = true;
@@ -407,6 +361,8 @@ void	Response::buildResponse(int status, const std::string &message, bool isCGI)
 {
 	_responseString.append("HTTP/1.1 " + std::to_string(status) + " " + message +
 							CRLF);
+	if (_resolution.kind == Resolution::Kind::Redirect)
+		_responseString.append("Location: " + _resolution.redirectTo + CRLF);
 	if (isCGI) {
 		_responseString.append("Content-Length: " + std::to_string(_contentLength) +
 							CRLF);
@@ -415,6 +371,7 @@ void	Response::buildResponse(int status, const std::string &message, bool isCGI)
 	else {
 		if (_body.empty())
 		{
+			_responseString.append("Content-Length: 0" CRLFCRLF);
 			_complete = true; // this was missing
 			return;
 		}

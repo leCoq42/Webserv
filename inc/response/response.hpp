@@ -1,7 +1,7 @@
 #pragma once
 
 #include "request.hpp"
-#include "fileAccess.hpp"
+#include "TargetResolver.hpp"
 #include "cgi.hpp"
 #include <iostream>
 #include <memory>
@@ -38,8 +38,8 @@ enum class statusCode {
 
 class Response {
 public:
-	Response(std::shared_ptr<Request> request, std::list<ServerStruct> *config, int port, std::shared_ptr<Log> log);
-	Response(int error_code, std::string error_description, std::list<ServerStruct> *config, int port, std::shared_ptr<Log> log);
+	Response(std::shared_ptr<Request> request, const TargetResolver &resolver, int port, std::shared_ptr<Log> log);
+	Response(int error_code, std::string error_description, const TargetResolver &resolver, int port, std::shared_ptr<Log> log);
 	~Response();
 	Response(const Response &src);
 	Response &operator=(const Response &rhs);
@@ -60,7 +60,8 @@ private:
 	std::string					_body;
 	size_t						_contentLength;
 	std::string					_responseString;
-	FileAccess					_fileAccess;
+	const TargetResolver		*_resolver;
+	Resolution					_resolution;
 	std::filesystem::path		_finalPath;
 	std::shared_ptr<CGI>		_cgi;
 	bool						_complete;
@@ -106,12 +107,6 @@ private:
 		{"x-www-form-urlencoded", "application/x-www-form-urlencoded"},
 		{"form-data", "multipart/form-data"},
 		{".ico", "image/x-icon"}
-	};
-
-	static const inline std::unordered_map<std::string, std::string> interpreters{
-		{".cgi", ""},
-		{".py", "/usr/bin/python3"},
-		{".php", "/usr/lib/cgi-bin/php"},
 	};
 
 	static const inline std::map<statusCode, std::string> statusCodeMap = {
