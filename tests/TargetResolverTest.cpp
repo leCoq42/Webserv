@@ -543,5 +543,23 @@ server X {
 	}
 }
 )", box), std::invalid_argument);
+		for (const std::string modifier : {"=", "*="}) {
+			CAPTURE(modifier);
+			std::string config = R"(
+server X {
+	listen 8080;
+	allow_methods GET;
+	root {root}/html;
+	location / {
+		autoindex on;
+	}
+	location MODIFIER {
+		autoindex on;
+	}
+}
+)";
+			config.replace(config.find("MODIFIER"), 8, modifier);
+			CHECK_THROWS_AS(resolverFor(config, box), std::invalid_argument);
+		}
 	}
 }

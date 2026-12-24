@@ -27,7 +27,7 @@ Response::Response(std::shared_ptr<Request> request, const TargetResolver &resol
 			_resolution = _resolver->resolve(port, _request->get_host(), _request->get_requestMethod(), _request->get_requestPath().string());
 			_finalPath = _resolution.path;
 			if (_resolution.kind == Resolution::Kind::Redirect)
-				buildResponse(_resolution.status, redirect(_resolution.redirectTo), false);
+				buildResponse(_resolution.status, statusCodeMap.at(static_cast<statusCode>(_resolution.status)), false);
 			else if (_resolution.kind == Resolution::Kind::Refused) {
 				const std::string &reason = statusCodeMap.at(static_cast<statusCode>(_resolution.status));
 				_body = get_error_body(_resolution.status, reason + ".");
@@ -64,7 +64,7 @@ Response::~Response() {}
 Response::Response(const Response &src):
 	_log(src._log), _request(src._request), _contentType(src._contentType), _body(src._body), _contentLength(src._contentLength),
 	_responseString(src._responseString), _resolver(src._resolver), _resolution(src._resolution),
-	_finalPath(src._finalPath), _cgi(src._cgi), _complete(src._complete)
+	_finalPath(src._finalPath), _cgi(src._cgi), _complete(src._complete), _port(src._port)
 {}
 
 Response	&Response::operator=(const Response &rhs)
@@ -87,6 +87,7 @@ void	Response::swap(Response &lhs)
 	std::swap(_finalPath, lhs._finalPath);
 	std::swap(_cgi, lhs._cgi);
 	std::swap(_complete, lhs._complete);
+	std::swap(_port, lhs._port);
 }
 
 std::string	Response::get_error_body(int error_code, std::string error_description)
@@ -360,6 +361,8 @@ void	Response::buildResponse(int status, const std::string &message, bool isCGI)
 {
 	_responseString.append("HTTP/1.1 " + std::to_string(status) + " " + message +
 							CRLF);
+	if (_resolution.kind == Resolution::Kind::Redirect)
+		_responseString.append("Location: " + _resolution.redirectTo + CRLF);
 	if (isCGI) {
 		_responseString.append("Content-Length: " + std::to_string(_contentLength) +
 							CRLF);
@@ -368,6 +371,7 @@ void	Response::buildResponse(int status, const std::string &message, bool isCGI)
 	else {
 		if (_body.empty())
 		{
+			_responseString.append("Content-Length: 0" CRLFCRLF);
 			_complete = true; // this was missing
 			return;
 		}

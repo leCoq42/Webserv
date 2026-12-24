@@ -132,6 +132,8 @@ TargetResolver::TargetResolver(const std::list<ServerStruct> &servers)
 				continue;
 			Location location;
 			std::vector<std::string> tokens = values(*entry);
+			if (tokens.size() == 1 && (tokens[0] == "=" || tokens[0] == "*="))
+				throw std::invalid_argument("location " + tokens[0] + " needs a pattern");
 			if (tokens.size() == 1)
 				location.pattern = normalized(tokens[0]);
 			else if (tokens.size() == 2 && tokens[0] == "=") {
